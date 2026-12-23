@@ -1,0 +1,47 @@
+name: MessagePort regression verification
+on:
+  push:
+    branches: [ci/message-port-37356-linux]
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'zero-but-one/deno'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      RUSTFLAGS: "--cfg tokio_unstable -C link-arg=-fuse-ld=lld"
+      CASE: tests/specs/node/worker_threads/message_port_listener_gap.mjs
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: denoland/setup-deno@667a34cdef165d8d2b2e98dde39547c9daac7282
+        with:
+          deno-version: v2.9.10
+      - name: Confirm released runtime fails the regression assertion
+        run: |
+          deno --version
+          if deno run --no-config "$CASE" >baseline.log 2>&1; then
+            echo "Expected the baseline to fail"
+            exit 1
+          fi
+          cat baseline.log
+          grep -q AssertionError baseline.log
+          grep -q undefined baseline.log
+          rm baseline.log
+      - name: Build patched runtime
+        run: |
+          git submodule update --init --depth=1 -- tools/lzld
+          cargo build --locked -p deno --bin deno
+      - name: Run the same case and adjacent controls
+        run: |
+          target/debug/deno --version
+          timeout 30 target/debug/deno run --no-config "$CASE"
+          timeout 30 target/debug/deno run tests/specs/node/worker_threads/message_port_removelistener.mjs
+          timeout 30 target/debug/deno run tests/specs/node/worker_threads/message_port_dedupe.mjs
+          timeout 30 target/debug/deno run --allow-read tests/specs/node/worker_threads/message_port_transfer.mjs
